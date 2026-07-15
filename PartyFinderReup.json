@@ -1,0 +1,22 @@
+{
+  "Author": "GaugeMage",
+  "Name": "Party Finder Reup",
+  "InternalName": "PartyFinderReup",
+  "Punchline": "Keep your Party Finder listing alive automatically.",
+  "Description": "Automatically re-posts (\"reups\") your Party Finder listing before the 60-minute timer expires, so your recruitment stays up without you having to manually re-list it every hour. Uses your last recruitment settings. Includes a manual /pfreup now command and a configurable renewal interval.",
+  "ApplicableVersion": "any",
+  "Tags": [
+    "partyfinder",
+    "pf",
+    "recruit",
+    "utility"
+  ],
+  "CategoryTags": [
+    "utility"
+  ],
+  "DalamudApiLevel": 15,
+  "LoadRequiredState": 0,
+  "LoadSync": false,
+  "CanUnloadAsync": true,
+  "AcceptsFeedback": false
+}
