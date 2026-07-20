@@ -24,6 +24,7 @@ public sealed unsafe class PartyFinderService : IDisposable
     private const string GetActiveRecruiterContentIdSig = "E8 ?? ?? ?? ?? 48 85 C0 75 ?? F6 83";
     private const string IsLocalPlayerInPartySig = "E8 ?? ?? ?? ?? 84 C0 74 ?? E8 ?? ?? ?? ?? 84 C0 75 ?? 33 D2 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B C8";
     private const string IsLocalPlayerPartyLeaderSig = "E8 ?? ?? ?? ?? 84 C0 75 ?? 33 D2 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B C8";
+    private const string UpdatePartyFinderListingsSig = "E8 ?? ?? ?? ?? EB ?? 8B 9E ?? ?? ?? ?? 48 8D 8D";
 
     // The LeaveDuty function takes a sub-object of the agent found at this offset.
     private const int LeaveDutyPointerOffset = 0x1C;
@@ -33,6 +34,7 @@ public sealed unsafe class PartyFinderService : IDisposable
     private delegate ulong GetActiveRecruiterContentIdDelegate(nint agent);
     private delegate byte IsLocalPlayerInPartyDelegate();
     private delegate byte IsLocalPlayerPartyLeaderDelegate();
+    private delegate void UpdatePartyFinderListingsDelegate(nint agent, byte unknown, byte preserveSelection);
 
     private readonly IPluginLog log;
 
@@ -41,6 +43,7 @@ public sealed unsafe class PartyFinderService : IDisposable
     private GetActiveRecruiterContentIdDelegate? getActiveRecruiterContentId;
     private IsLocalPlayerInPartyDelegate? isLocalPlayerInParty;
     private IsLocalPlayerPartyLeaderDelegate? isLocalPlayerPartyLeader;
+    private UpdatePartyFinderListingsDelegate? updatePartyFinderListings;
 
     private bool pluginInitiatedRecruit;
 
@@ -71,6 +74,9 @@ public sealed unsafe class PartyFinderService : IDisposable
 
         TryResolve("IsLocalPlayerPartyLeader", IsLocalPlayerPartyLeaderSig, sigScanner, ptr =>
             isLocalPlayerPartyLeader = Marshal.GetDelegateForFunctionPointer<IsLocalPlayerPartyLeaderDelegate>(ptr));
+
+        TryResolve("UpdatePartyFinderListings", UpdatePartyFinderListingsSig, sigScanner, ptr =>
+            updatePartyFinderListings = Marshal.GetDelegateForFunctionPointer<UpdatePartyFinderListingsDelegate>(ptr));
 
         startRecruitingHook?.Enable();
     }
@@ -167,6 +173,25 @@ public sealed unsafe class PartyFinderService : IDisposable
             log.Error(ex, "Error calling IsLocalPlayerPartyLeader.");
             return false;
         }
+    }
+
+    /// <summary>
+    /// Refreshes the agent's listing/slot data so it reflects the current party
+    /// (e.g. members who have joined since recruitment started). Without this, a
+    /// re-post can use stale slot data and fail to stay up. Optional: no-op if the
+    /// signature could not be resolved. Must run on the framework thread.
+    /// </summary>
+    public bool RefreshListings()
+    {
+        if (updatePartyFinderListings == null)
+            return false;
+
+        var agent = GetAgent();
+        if (agent == nint.Zero)
+            return false;
+
+        updatePartyFinderListings(agent, 1, 1);
+        return true;
     }
 
     /// <summary>Takes the current listing down. Must run on the framework thread.</summary>

@@ -20,6 +20,11 @@ public sealed class Plugin : IDalamudPlugin
     // Delay between taking the listing down and re-posting it.
     private const int RelistDelayMs = 1000;
 
+    // After re-posting, how long to wait before checking the listing actually
+    // came back up, and how many full attempts to make before giving up.
+    private const int ReupVerifyDelayMs = 4000;
+    private const int MaxReupAttempts = 2;
+
     [PluginService] internal static IDalamudPluginInterface PluginInterface { get; private set; } = null!;
     [PluginService] internal static ICommandManager CommandManager { get; private set; } = null!;
     [PluginService] internal static IFramework Framework { get; private set; } = null!;
@@ -40,6 +45,7 @@ public sealed class Plugin : IDalamudPlugin
     private DateTime lastReupUtc = DateTime.MinValue;
     private DateTime lastCheckUtc = DateTime.MinValue;
     private bool reupInProgress;
+    private int reupAttempt;
 
     public Plugin()
     {
@@ -142,9 +148,37 @@ public sealed class Plugin : IDalamudPlugin
 
         reupInProgress = true;
         lastReupUtc = DateTime.UtcNow;
+        reupAttempt = 0;
+
+        Log.Information($"Reup starting (automatic={automatic}; inParty={pf.IsInParty()}, leader={pf.IsPartyLeader()}, recruiterId=0x{pf.GetActiveRecruiterContentId():X}).");
 
         var savedComment = Config.PreserveComment ? pf.GetStoredComment() : null;
+        RunReupSequence(savedComment);
+    }
 
+    // One take-down/re-post cycle followed by a verification step that retries if
+    // the listing did not actually come back up (e.g. stale slot data after a
+    // party member joined).
+    private void RunReupSequence(string? savedComment)
+    {
+        reupAttempt++;
+        var attempt = reupAttempt;
+
+        // Step 1: sync listing data with the current party (members who joined, etc.).
+        queue.Enqueue(() =>
+        {
+            try
+            {
+                if (!pf.RefreshListings())
+                    Log.Debug("RefreshListings unavailable (signature not resolved); continuing without it.");
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "RefreshListings failed.");
+            }
+        });
+
+        // Step 2: take the current listing down.
         queue.Enqueue(() =>
         {
             try
@@ -154,10 +188,10 @@ public sealed class Plugin : IDalamudPlugin
             catch (Exception ex)
             {
                 Log.Error(ex, "Failed to take the current listing down.");
-                reupInProgress = false;
             }
-        });
+        }, 300);
 
+        // Step 3: re-post using the stored settings.
         queue.Enqueue(() =>
         {
             try
@@ -168,30 +202,37 @@ public sealed class Plugin : IDalamudPlugin
                 var result = pf.StartRecruiting();
                 recruitStartedUtc = DateTime.UtcNow;
                 lastReupUtc = recruitStartedUtc;
-
-                if (result == 0)
-                {
-                    Log.Information("Party Finder listing reup succeeded.");
-                    if (Config.ShowChatNotifications)
-                        Notify("Party Finder listing renewed.");
-                }
-                else
-                {
-                    Log.Warning($"StartRecruiting returned {result}; the listing may not have been re-posted.");
-                    if (Config.ShowChatNotifications)
-                        Notify("Tried to renew the listing but the game reported a problem.", error: true);
-                }
+                Log.Information($"StartRecruiting returned {result} (attempt {attempt}).");
             }
             catch (Exception ex)
             {
                 Log.Error(ex, "Failed to re-post the listing.");
-                Notify("Failed to renew the Party Finder listing (see /xllog).", error: true);
-            }
-            finally
-            {
-                reupInProgress = false;
             }
         }, RelistDelayMs);
+
+        // Step 4: verify the listing is actually active; retry once if not.
+        queue.Enqueue(() =>
+        {
+            if (pf.IsRecruiting())
+            {
+                Log.Information("Reup verified: your listing is active again.");
+                if (Config.ShowChatNotifications)
+                    Notify("Party Finder listing renewed.");
+                reupInProgress = false;
+            }
+            else if (attempt < MaxReupAttempts)
+            {
+                Log.Warning($"Reup did not hold after attempt {attempt}; listing not active. Retrying...");
+                RunReupSequence(savedComment);
+            }
+            else
+            {
+                Log.Warning($"Reup failed after {attempt} attempt(s): listing not active. A manual re-list may be needed.");
+                if (Config.ShowChatNotifications)
+                    Notify("Tried to renew the listing but it didn't stay up. You may need to re-list manually (see /xllog).", error: true);
+                reupInProgress = false;
+            }
+        }, RelistDelayMs + ReupVerifyDelayMs);
     }
 
     public void ManualReupNow()
