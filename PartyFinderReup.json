@@ -14,7 +14,7 @@
   "CategoryTags": [
     "utility"
   ],
-  "IconUrl": "https://github.com/GaugeMage.png?size=256",
+  "IconUrl": "https://raw.githubusercontent.com/GaugeMage/PartyFinderReup/main/images/icon.png",
   "DalamudApiLevel": 15,
   "LoadRequiredState": 0,
   "LoadSync": false,
